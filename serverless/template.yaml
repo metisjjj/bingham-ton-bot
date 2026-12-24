@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless tools for the "Binghampton" misspelling: a read-only r/all
+  survey, and an optional reply bot. Both poll on a schedule instead of
+  holding an always-on connection, so they run on Lambda + DynamoDB's
+  free tiers instead of needing a persistent server.
+
+Parameters:
+  RedditClientId:
+    Type: String
+    NoEcho: true
+  RedditClientSecret:
+    Type: String
+    NoEcho: true
+  RedditUserAgent:
+    Type: String
+    Default: misspelling-survey-lambda/1.0
+  ScheduleRate:
+    Type: String
+    Default: rate(1 minute)
+    Description: How often the poller(s) run. More frequent = less chance of falling behind on a busy site, but more invocations.
+  RedditUsername:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Reddit bot account username. Leave blank to deploy only the read-only survey, with no reply bot.
+  RedditPassword:
+    Type: String
+    Default: ''
+    NoEcho: true
+  SubredditScope:
+    Type: String
+    Default: hikingcny
+    Description: Subreddit(s) the reply bot watches, "+"-joined (e.g. hikingcny+nyc), or "all" for site-wide. Start narrow - see README.
+  MaxRepliesPerRun:
+    Type: Number
+    Default: 5
+    Description: Hard cap on replies posted per invocation, regardless of how many matches are found.
+  AuthorCooldownSeconds:
+    Type: Number
+    Default: 86400
+    Description: Minimum time before replying to the same author again.
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: Optional email to notify when the reply bot has sustained errors. Leave blank to skip alerting. The address must confirm an SNS subscription email after deploy.
+
+Conditions:
+  DeployReplyBot: !Not [!Equals [!Ref RedditUsername, '']]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+  AlertReplyBotErrors: !And [!Condition DeployReplyBot, !Condition HasAlertEmail]
+
+Resources:
+  SightingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      # Provisioned mode at this size fits DynamoDB's always-free tier
+      # (25 RCU / 25 WCU / 25GB), unlike on-demand billing which has no
+      # equivalent perpetual free allowance.
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
+  SurveyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: survey/
+      Handler: app.handler
+      Runtime: python3.12
+      Timeout: 60
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref SightingsTable
+          REDDIT_CLIENT_ID: !Ref RedditClientId
+          REDDIT_CLIENT_SECRET: !Ref RedditClientSecret
+          REDDIT_USER_AGENT: !Ref RedditUserAgent
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SightingsTable
+      Events:
+        Poll:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref ScheduleRate
+
+  ReplyStateTable:
+    Type: AWS::DynamoDB::Table
+    Condition: DeployReplyBot
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
+  ReplyFunction:
+    Type: AWS::Serverless::Function
+    Condition: DeployReplyBot
+    Properties:
+      CodeUri: reply/
+      Handler: app.handler
+      Runtime: python3.12
+      Timeout: 60
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ReplyStateTable
+          REDDIT_CLIENT_ID: !Ref RedditClientId
+          REDDIT_CLIENT_SECRET: !Ref RedditClientSecret
+          REDDIT_USERNAME: !Ref RedditUsername
+          REDDIT_PASSWORD: !Ref RedditPassword
+          REDDIT_USER_AGENT: !Ref RedditUserAgent
+          SUBREDDIT_SCOPE: !Ref SubredditScope
+          MAX_REPLIES_PER_RUN: !Ref MaxRepliesPerRun
+          AUTHOR_COOLDOWN_SECONDS: !Ref AuthorCooldownSeconds
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReplyStateTable
+      Events:
+        Poll:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref ScheduleRate
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertEmail
+
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  ReplyFunctionErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: AlertReplyBotErrors
+    Properties:
+      AlarmDescription: The reply bot Lambda has had sustained errors - it may have stopped working (bad credentials, banned account, etc).
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ReplyFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+Outputs:
+  TableName:
+    Value: !Ref SightingsTable
+  FunctionName:
+    Value: !Ref SurveyFunction
+  ReplyTableName:
+    Condition: DeployReplyBot
+    Value: !Ref ReplyStateTable
+  ReplyFunctionName:
+    Condition: DeployReplyBot
+    Value: !Ref ReplyFunction
+  AlertTopicArn:
+    Condition: HasAlertEmail
+    Value: !Ref AlertTopic
