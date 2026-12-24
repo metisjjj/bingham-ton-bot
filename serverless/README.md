@@ -35,22 +35,48 @@ free tiers - it's not a contractual guarantee from AWS.
 
 ## Deploy
 
-Requires the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
-and AWS credentials configured locally. This creates real resources in
-your AWS account - review the `sam deploy --guided` prompts before
-confirming.
+This creates real resources in your AWS account, so it needs an identity
+that can create them - there's no way around entering AWS credentials
+*somewhere* outside this repo. Two ways to do that:
+
+### Option A: AWS CloudShell (least setup)
+
+CloudShell is a browser terminal built into the AWS Console, already
+signed in as you - no local install, no `aws configure` step.
+
+1. Log into the AWS Console, click the CloudShell icon in the top nav.
+2. Install SAM CLI (CloudShell has the AWS CLI already):
+   ```
+   pip install --user aws-sam-cli
+   ```
+3. Get the code and deploy:
+   ```
+   git clone https://github.com/metisjjj/bingham-ton-bot.git
+   cd bingham-ton-bot/serverless
+   REDDIT_CLIENT_ID=... REDDIT_CLIENT_SECRET=... ./deploy.sh
+   ```
+   (`deploy.sh` runs `sam build` + a non-interactive `sam deploy` for you.)
+
+### Option B: your own machine
+
+Requires the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+and [SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
+installed, and `aws configure` run with an IAM user's access key.
 
 1. Create a Reddit app at https://www.reddit.com/prefs/apps (type
    "script" works fine even for read-only use) to get a client ID and
    secret.
-2. From this directory:
+2. From this directory, either:
+   ```
+   REDDIT_CLIENT_ID=... REDDIT_CLIENT_SECRET=... ./deploy.sh
+   ```
+   or the interactive wizard if you'd rather review each prompt:
    ```
    sam build
    sam deploy --guided
    ```
-   When prompted, supply `RedditClientId` and `RedditClientSecret` as
-   stack parameters (SAM stores them, not this repo).
-3. Note the `TableName` and `FunctionName` from the deploy output.
+3. Note the `TableName` and `FunctionName` from the deploy output (or
+   from `aws cloudformation describe-stacks --stack-name misspelling-survey --query "Stacks[0].Outputs"`).
 
 ## Checking results
 
