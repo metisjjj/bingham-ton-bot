@@ -1,7 +1,14 @@
 # bingham-ton-bot
 
-A Reddit bot that watches r/hikingcny's comment stream and gently corrects
-people who misspell "Binghamton" as "Binghampton".
+A Reddit bot that watches for people misspelling "Binghamton" as
+"Binghampton" and gently corrects them.
+
+**Status:** `bingham-ton-bot.py` below (the original always-on script) is
+retired - confirmed not running anywhere. Its replacement is
+`serverless/reply/`, a scheduled Lambda version with anti-spam
+guardrails (subreddit blocklist, per-author cooldown, reply cap) that
+doesn't need a server kept alive. Deploy that instead; see
+`serverless/README.md`. The sections below are kept for reference.
 
 ## Setup
 
@@ -22,7 +29,7 @@ people who misspell "Binghamton" as "Binghampton".
    user_agent=bingham-ton-bot by u/YOUR_USERNAME
    ```
 
-## Running
+## Running (retired - see Status above)
 
 ```
 python bingham-ton-bot.py
