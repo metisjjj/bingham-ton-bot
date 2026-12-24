@@ -1,3 +1,6 @@
+# Retired - confirmed not running anywhere. Replaced by serverless/reply/,
+# a scheduled Lambda version with anti-spam guardrails that doesn't need
+# a server kept alive. See the root README's Status section.
 import logging
 import re
 import sqlite3
